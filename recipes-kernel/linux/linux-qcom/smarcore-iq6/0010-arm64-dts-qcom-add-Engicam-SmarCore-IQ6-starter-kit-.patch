@@ -1,0 +1,147 @@
+From 34dac188936a84655bc32a129c97afdb98908162 Mon Sep 17 00:00:00 2001
+From: Matteo Lisi <matteo.lisi@engicam.com>
+Date: Mon, 14 Dec 2026 17:44:58 +0100
+Subject: [PATCH] arm64: dts: qcom: add Engicam SmarCore IQ6 starter kit LVDS
+ variant
+
+Add a device tree for the SmarCore IQ6 assembled for LVDS: DSI0 drives
+the SoM U6 SN65DSI84 (DSI to LVDS) instead of U5 LT9611UXD (DSI to
+HDMI). It includes smarcore-iq6-starterkit.dts and only changes the
+display path:
+
+- drop the LT9611UXD bridge and the HDMI connector;
+- add the SN65DSI84 on i2c3 @0x2d (EN GPIO42, IRQ GPIO60, clocked by
+  the DSI clock lane since REFCLK is not fitted);
+- add the Ampire AM-1280800N3TZQW-T00H panel on LVDS0, powered by
+  LCD0_VDD_EN (GPIO77), with an on/off backlight on LCD0_BKLT_EN
+  (GPIO53) and LCD0_BKLT_PWM (GPIO59) held high.
+
+
+Upstream-Status: Inappropriate [board specific]
+---
+ arch/arm64/boot/dts/qcom/Makefile             |   1 +
+ .../dts/qcom/smarcore-iq6-starterkit-lvds.dts | 100 ++++++++++++++++++
+ 2 files changed, 101 insertions(+)
+ create mode 100644 arch/arm64/boot/dts/qcom/smarcore-iq6-starterkit-lvds.dts
+
+diff --git a/arch/arm64/boot/dts/qcom/Makefile b/arch/arm64/boot/dts/qcom/Makefile
+index 521c87c6c60b..a1a242164b0a 100644
+--- a/arch/arm64/boot/dts/qcom/Makefile
++++ b/arch/arm64/boot/dts/qcom/Makefile
+@@ -458,6 +458,7 @@ dtb-$(CONFIG_ARCH_QCOM)	+= sm8650-qrd.dtb
+ dtb-$(CONFIG_ARCH_QCOM)	+= sm8750-mtp.dtb
+ dtb-$(CONFIG_ARCH_QCOM)	+= sm8750-qrd.dtb
+ dtb-$(CONFIG_ARCH_QCOM)	+= smarcore-iq6-starterkit.dtb
++dtb-$(CONFIG_ARCH_QCOM)	+= smarcore-iq6-starterkit-lvds.dtb
+ dtb-$(CONFIG_ARCH_QCOM)	+= talos-evk.dtb
+ dtb-$(CONFIG_ARCH_QCOM)	+= talos-lyra-evk.dtb
+ 
+diff --git a/arch/arm64/boot/dts/qcom/smarcore-iq6-starterkit-lvds.dts b/arch/arm64/boot/dts/qcom/smarcore-iq6-starterkit-lvds.dts
+new file mode 100644
+index 000000000000..239ede784f59
+--- /dev/null
++++ b/arch/arm64/boot/dts/qcom/smarcore-iq6-starterkit-lvds.dts
+@@ -0,0 +1,100 @@
++// SPDX-License-Identifier: BSD-3-Clause
++/*
++ * Engicam SmarCore IQ6 starter kit, LVDS display variant.
++ *
++ * Same board as smarcore-iq6-starterkit, with the SoM assembled for LVDS:
++ * DSI0 goes to SoM U6 SN65DSI84 (DSI to LVDS) instead of U5 LT9611UXD
++ * (DSI to HDMI). SN65DSI84 channel A drives SMARC LVDS0, wired to the EVB
++ * LVDS connector. Everything else is unchanged.
++ */
++
++#include "smarcore-iq6-starterkit.dts"
++
++/ {
++	model = "Engicam SmarCore IQ6 Starter Kit LVDS";
++	compatible = "engicam,smarcore-iq6-starterkit-lvds", "engicam,smarcore-iq6-starterkit",
++		     "qcom,qcs615", "qcom,sm6150";
++
++	/* SMARC LCD0_VDD_EN (EVB LCD_VDD_EN): panel power */
++	vreg_lcd0_vdd: regulator-lcd0-vdd {
++		compatible = "regulator-fixed";
++		regulator-name = "lcd0_vdd";
++		gpio = <&tlmm 77 GPIO_ACTIVE_HIGH>;
++		enable-active-high;
++	};
++
++	/*
++	 * SMARC LCD0_BKLT_EN (EVB LCD_BKLT_EN). The brightness PWM comes from
++	 * the SoM IS31FL3293, which has no driver: on/off backlight only.
++	 */
++	lcd0_backlight: backlight-lcd0 {
++		compatible = "gpio-backlight";
++		gpios = <&tlmm 53 GPIO_ACTIVE_HIGH>;
++		default-on;
++	};
++
++	panel-lvds0 {
++		compatible = "ampire,am-1280800n3tzqw-t00h";
++		power-supply = <&vreg_lcd0_vdd>;
++		backlight = <&lcd0_backlight>;
++
++		port {
++			panel_lvds0_in: endpoint {
++				remote-endpoint = <&sn65dsi84_out_a>;
++			};
++		};
++	};
++};
++
++/delete-node/ &hdmi0;
++
++&i2c3 {
++	/delete-node/ hdmi-bridge@41;
++
++	/*
++	 * SoM U6 SN65DSI84: ADDR pulled up (0x2d), EN on GPIO42, IRQ on GPIO60.
++	 * REFCLK is not fitted: the bridge is clocked by the DSI clock lane.
++	 */
++	lvds-bridge@2d {
++		compatible = "ti,sn65dsi84";
++		reg = <0x2d>;
++		enable-gpios = <&tlmm 42 GPIO_ACTIVE_HIGH>;
++		interrupts-extended = <&tlmm 60 IRQ_TYPE_LEVEL_HIGH>;
++
++		ports {
++			#address-cells = <1>;
++			#size-cells = <0>;
++
++			port@0 {
++				reg = <0>;
++
++				sn65dsi84_in_a: endpoint {
++					remote-endpoint = <&mdss_dsi0_out>;
++					data-lanes = <1 2 3 4>;
++				};
++			};
++
++			port@2 {
++				reg = <2>;
++
++				sn65dsi84_out_a: endpoint {
++					remote-endpoint = <&panel_lvds0_in>;
++				};
++			};
++		};
++	};
++};
++
++&mdss_dsi0_out {
++	remote-endpoint = <&sn65dsi84_in_a>;
++};
++
++&tlmm {
++	/* SMARC LCD0_BKLT_PWM: full brightness when U25 is fed from GPIO59 */
++	lcd0-bklt-pwm-hog {
++		gpio-hog;
++		gpios = <59 GPIO_ACTIVE_HIGH>;
++		output-high;
++		line-name = "LCD0_BKLT_PWM";
++	};
++};
+-- 
+2.43.0
+

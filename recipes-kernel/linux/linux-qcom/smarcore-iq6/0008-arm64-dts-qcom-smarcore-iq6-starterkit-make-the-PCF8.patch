@@ -1,0 +1,51 @@
+From d415bc9acf8da2f129577faddfb662afcaa10292 Mon Sep 17 00:00:00 2001
+From: Matteo Lisi <matteo.lisi@engicam.com>
+Date: Mon, 14 Dec 2026 12:31:26 +0100
+Subject: [PATCH 8/9] arm64: dts: qcom: smarcore-iq6-starterkit: make the
+ PCF85263A rtc0
+
+The SoM PCF85263A (i2c3 @0x51) is the battery-backed RTC, but the PMIC
+RTC probes first and takes rtc0, so the kernel sets the system clock
+(RTC_HCTOSYS_DEVICE="rtc0") and syncs NTP time back (RTC_SYSTOHC) into
+an RTC that does not keep time with the board off.
+
+Alias rtc0 to the PCF85263A and rtc1 to the PMIC RTC. The PMIC RTC node
+has no label, so it is aliased by path; without this alias it would
+take id 0 when it probes first and leave the PCF85263A with a warning.
+
+
+Upstream-Status: Inappropriate [board specific]
+---
+ arch/arm64/boot/dts/qcom/smarcore-iq6-starterkit.dts | 9 ++++++++-
+ 1 file changed, 8 insertions(+), 1 deletion(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/smarcore-iq6-starterkit.dts b/arch/arm64/boot/dts/qcom/smarcore-iq6-starterkit.dts
+index af3b4eced49f..ad0f1e84a183 100644
+--- a/arch/arm64/boot/dts/qcom/smarcore-iq6-starterkit.dts
++++ b/arch/arm64/boot/dts/qcom/smarcore-iq6-starterkit.dts
+@@ -28,6 +28,13 @@ aliases {
+ 		mmc1 = &sdhc_2;
+ 		serial0 = &uart0;
+ 		serial1 = &uart6;
++		/*
++		 * SoM PCF85263A first: it is the battery-backed RTC, so the
++		 * kernel sets the system clock from it (RTC_HCTOSYS_DEVICE=rtc0).
++		 * The PMIC RTC has no label: alias it by path to keep it off id 0.
++		 */
++		rtc0 = &pcf85263;
++		rtc1 = "/soc@0/spmi@c440000/pmic@0/rtc@6000";
+ 	};
+ 
+ 	/*
+@@ -484,7 +491,7 @@ &i2c3 {
+ 	status = "okay";
+ 
+ 	/* SoM U8 PCF85263A, INTA_N -> GPIO76 (net "GPIO_64_RTC_INT_N") */
+-	rtc@51 {
++	pcf85263: rtc@51 {
+ 		compatible = "nxp,pcf85263";
+ 		reg = <0x51>;
+ 		interrupts-extended = <&tlmm 76 IRQ_TYPE_LEVEL_LOW>;
+-- 
+2.43.0
+

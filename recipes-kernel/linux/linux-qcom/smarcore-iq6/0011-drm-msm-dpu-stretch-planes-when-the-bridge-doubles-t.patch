@@ -1,0 +1,107 @@
+From 864a38ac66f0f92da0356dc71121fd244036663a Mon Sep 17 00:00:00 2001
+From: Matteo Lisi <matteo.lisi@engicam.com>
+Date: Thu, 17 Dec 2026 11:48:50 +0100
+Subject: [PATCH 11/13] drm/msm/dpu: stretch planes when the bridge doubles the
+ mode width
+
+A bridge can send a mode twice as wide as the one userspace set, at
+twice the pixel clock: the SN65DSI84 on the Engicam SmarCore IQ6 does
+it to feed, in dual-link mode, a panel wired to one LVDS channel only.
+The DPU already programs the interface and the layer mixers from
+adjusted_mode, but it places the planes in the coordinates of the user
+mode, so they cover only the left half of the line.
+
+When adjusted_mode is exactly twice as wide as the user mode, stretch
+the destination of every plane by two horizontally and ask for an SSPP
+with a scaler. The source stays at the user width, so a full-screen
+plane fits a single pipe and is never split across two SSPPs: at 2560
+pixels a UBWC plane would be split onto two DMA pipes (source split),
+and that hangs sm6150 (vblank timeouts, "ctl 1 reset failure: -22").
+
+Also use adjusted_mode, instead of the user mode, for the refresh rate,
+bandwidth and clock that the plane update computes.
+
+
+Upstream-Status: Inappropriate [board specific]
+---
+ drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c | 27 ++++++++++++++++++-----
+ 1 file changed, 22 insertions(+), 5 deletions(-)
+
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c
+index b88d29f6b01c..967fbaea37e9 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c
+@@ -746,7 +746,8 @@ static int dpu_plane_atomic_check_pipe(struct dpu_plane *pdpu,
+ 	 */
+ 	if (!(sblk->scaler_blk.len && pipe->sspp->ops.setup_scaler) &&
+ 	    ((drm_rect_width(&new_plane_state->src) >> 16 !=
+-	      drm_rect_width(&new_plane_state->dst)) ||
++	      drm_rect_width(&new_plane_state->dst) ||
++	      drm_rect_width(&pipe_cfg->src_rect) != drm_rect_width(&pipe_cfg->dst_rect)) ||
+ 	     (drm_rect_height(&new_plane_state->src) >> 16 !=
+ 	      drm_rect_height(&new_plane_state->dst))))
+ 		return -ERANGE;
+@@ -815,6 +816,19 @@ static int dpu_plane_atomic_check_pipe(struct dpu_plane *pdpu,
+ #define MAX_UPSCALE_RATIO	20
+ #define MAX_DOWNSCALE_RATIO	4
+ 
++/*
++ * Horizontal pixel doubling: a bridge may set adjusted_mode to twice the
++ * width of the user mode (e.g. dual-link LVDS feeding a panel that is wired
++ * to one channel only). Planes are then stretched 2x horizontally.
++ */
++static int dpu_plane_hscale(const struct drm_crtc_state *crtc_state)
++{
++	if (crtc_state && crtc_state->mode.hdisplay &&
++	    crtc_state->adjusted_mode.hdisplay == 2 * crtc_state->mode.hdisplay)
++		return 2;
++	return 1;
++}
++
+ static int dpu_plane_atomic_check_nosspp(struct drm_plane *plane,
+ 					 struct drm_plane_state *new_plane_state,
+ 					 const struct drm_crtc_state *crtc_state)
+@@ -857,6 +871,8 @@ static int dpu_plane_atomic_check_nosspp(struct drm_plane *plane,
+ 	drm_rect_fp_to_int(&pipe_cfg->src_rect, &new_plane_state->src);
+ 
+ 	pipe_cfg->dst_rect = new_plane_state->dst;
++	pipe_cfg->dst_rect.x1 *= dpu_plane_hscale(crtc_state);
++	pipe_cfg->dst_rect.x2 *= dpu_plane_hscale(crtc_state);
+ 
+ 	fb_rect.x2 = new_plane_state->fb->width;
+ 	fb_rect.y2 = new_plane_state->fb->height;
+@@ -1270,7 +1286,8 @@ static int dpu_plane_virtual_assign_resources(struct drm_crtc *crtc,
+ 	fmt = msm_framebuffer_format(plane_state->fb);
+ 	reqs.yuv = MSM_FORMAT_IS_YUV(fmt);
+ 	reqs.scale = (plane_state->src_w >> 16 != plane_state->crtc_w) ||
+-		(plane_state->src_h >> 16 != plane_state->crtc_h);
++		(plane_state->src_h >> 16 != plane_state->crtc_h) ||
++		dpu_plane_hscale(crtc_state) != 1;
+ 
+ 	reqs.rot90 = drm_rotation_90_or_270(plane_state->rotation);
+ 
+@@ -1501,7 +1518,7 @@ static void dpu_plane_sspp_atomic_update(struct drm_plane *plane,
+ 			continue;
+ 		dpu_plane_sspp_update_pipe(plane, &pstate->pipe[i],
+ 					   &pstate->pipe_cfg[i], fmt,
+-					   drm_mode_vrefresh(&crtc->mode),
++					   drm_mode_vrefresh(&crtc->state->adjusted_mode),
+ 					   &pstate->layout);
+ 	}
+ 
+@@ -1514,10 +1531,10 @@ static void dpu_plane_sspp_atomic_update(struct drm_plane *plane,
+ 		if (!drm_rect_width(&pstate->pipe_cfg[i].src_rect))
+ 			continue;
+ 		pstate->plane_fetch_bw += _dpu_plane_calc_bw(pdpu->catalog, fmt,
+-							     &crtc->mode, &pstate->pipe_cfg[i]);
++							     &crtc->state->adjusted_mode, &pstate->pipe_cfg[i]);
+ 
+ 		pstate->plane_clk = max(pstate->plane_clk,
+-					_dpu_plane_calc_clk(&crtc->mode,
++					_dpu_plane_calc_clk(&crtc->state->adjusted_mode,
+ 							    &pstate->pipe_cfg[i]));
+ 	}
+ }
+-- 
+2.43.0
+

@@ -1,0 +1,749 @@
+From 2d225c524df4bac23bfe028a76098541704ebd7e Mon Sep 17 00:00:00 2001
+From: Matteo Lisi <matteo.lisi@engicam.com>
+Date: Thu, 10 Dec 2026 17:25:08 +0100
+Subject: [PATCH 3/7] arm64: dts: qcom: add Engicam SmarCore IQ6 starter kit
+
+Add the device tree for the Engicam SmarCore IQ6 SMARC module (QCS615)
+on the SmarCore-EVB carrier, checked against the SoM schematic
+0020300000647A and the EVB schematic.
+
+Highlights:
+- LT9611UXD DSI->HDMI bridge on i2c3 (QUP3, GPIO18/19) @0x41,
+  reset GPIO70, irq GPIO71; DSI0 graph points to the bridge input.
+- EL2 (KVM) boot: zap shader disabled, SMMU streams for adsp/cdsp
+  and venus firmware (same as talos-el2.dtso).
+- RTC PCF85263A @0x51 on i2c3, INTA on GPIO76.
+- EEPROM AT24CM01 @0x50 on i2c5 (SMARC I2C_GP), WP on GPIO84.
+- SGTL5000 @0x0a on i2c5 with EVB 1V8/3V3 S0 supplies and 24 MHz
+  OSC1 MCLK (JM7 2-3).
+- microSD: card VDD switched by SDIO_PWR_EN (GPIO40), CD on GPIO99,
+  WP tied low on the EVB.
+- uart6 (QUP6, GPIO6-9) as SMARC SER2; drop spi6/MCP2515, PTN5150,
+  WiFi/BT and USB VBUS regulators inherited from the Qualcomm EVK
+  that do not exist on this hardware.
+- Ethernet PHY reset pinctrl on GPIO91 (was GPIO105).
+
+
+Upstream-Status: Inappropriate [board specific]
+---
+ .../devicetree/bindings/arm/qcom.yaml         |   1 +
+ arch/arm64/boot/dts/qcom/Makefile             |   1 +
+ .../boot/dts/qcom/smarcore-iq6-starterkit.dts | 685 ++++++++++++++++++
+ 3 files changed, 687 insertions(+)
+ create mode 100644 arch/arm64/boot/dts/qcom/smarcore-iq6-starterkit.dts
+
+diff --git a/Documentation/devicetree/bindings/arm/qcom.yaml b/Documentation/devicetree/bindings/arm/qcom.yaml
+index 05aae0a2d5c0..28b690e4b3e9 100644
+--- a/Documentation/devicetree/bindings/arm/qcom.yaml
++++ b/Documentation/devicetree/bindings/arm/qcom.yaml
+@@ -876,6 +876,7 @@ properties:
+ 
+       - items:
+           - enum:
++              - engicam,smarcore-iq6-starterkit
+               - qcom,qcs615-ride
+               - qcom,talos-evk
+           - const: qcom,qcs615
+diff --git a/arch/arm64/boot/dts/qcom/Makefile b/arch/arm64/boot/dts/qcom/Makefile
+index 9a7eb73519b5..521c87c6c60b 100644
+--- a/arch/arm64/boot/dts/qcom/Makefile
++++ b/arch/arm64/boot/dts/qcom/Makefile
+@@ -457,6 +457,7 @@ dtb-$(CONFIG_ARCH_QCOM)	+= sm8650-mtp.dtb
+ dtb-$(CONFIG_ARCH_QCOM)	+= sm8650-qrd.dtb
+ dtb-$(CONFIG_ARCH_QCOM)	+= sm8750-mtp.dtb
+ dtb-$(CONFIG_ARCH_QCOM)	+= sm8750-qrd.dtb
++dtb-$(CONFIG_ARCH_QCOM)	+= smarcore-iq6-starterkit.dtb
+ dtb-$(CONFIG_ARCH_QCOM)	+= talos-evk.dtb
+ dtb-$(CONFIG_ARCH_QCOM)	+= talos-lyra-evk.dtb
+ 
+diff --git a/arch/arm64/boot/dts/qcom/smarcore-iq6-starterkit.dts b/arch/arm64/boot/dts/qcom/smarcore-iq6-starterkit.dts
+new file mode 100644
+index 000000000000..4d8b705d16ff
+--- /dev/null
++++ b/arch/arm64/boot/dts/qcom/smarcore-iq6-starterkit.dts
+@@ -0,0 +1,685 @@
++// SPDX-License-Identifier: BSD-3-Clause
++/*
++ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
++ *
++ * Engicam SmarCore IQ6 Starter Kit.
++ * Derived from talos-evk.dts + talos-evk-som.dtsi (merged).
++ */
++/dts-v1/;
++
++#include <dt-bindings/gpio/gpio.h>
++#include <dt-bindings/media/qcom,qcs615-venus.h>
++#include <dt-bindings/regulator/qcom,rpmh-regulator.h>
++#include <dt-bindings/sound/qcom,q6afe.h>
++#include "talos.dtsi"
++#include "pm8150.dtsi"
++
++/ {
++	model = "Engicam SmarCore IQ6 Starter Kit";
++	compatible = "engicam,smarcore-iq6-starterkit", "qcom,qcs615", "qcom,sm6150";
++	chassis-type = "embedded";
++
++	aliases {
++		mmc0 = &sdhc_1;
++		mmc1 = &sdhc_2;
++		serial0 = &uart0;
++		serial1 = &uart6;
++	};
++
++	/*
++	 * EVB OSC1 (24 MHz), feeds SGTL5000 SYS_MCLK only with JM7 in 2-3
++	 * ("I2S XTAL"). With JM7 1-2 (default) MCLK is AUDIO_MCK (SoC GPIO122).
++	 */
++	sgtl5000_clk: sgtl5000-oscillator {
++		compatible = "fixed-clock";
++		#clock-cells = <0>;
++		clock-frequency = <24000000>;
++	};
++
++	chosen {
++		stdout-path = "serial0:115200n8";
++	};
++
++	clocks {
++		sleep_clk: sleep-clk {
++			compatible = "fixed-clock";
++			clock-frequency = <32764>;
++			#clock-cells = <0>;
++		};
++
++		xo_board_clk: xo-board-clk {
++			compatible = "fixed-clock";
++			clock-frequency = <38400000>;
++			#clock-cells = <0>;
++		};
++	};
++
++	dp0-connector {
++		compatible = "dp-connector";
++		label = "DP0";
++		type = "full-size";
++
++		hpd-gpios = <&tlmm 104 GPIO_ACTIVE_HIGH>;
++
++		port {
++			dp0_connector_in: endpoint {
++				remote-endpoint = <&mdss_dp0_out>;
++			};
++		};
++	};
++
++	hdmi0: connector@0 {
++		compatible = "hdmi-connector";
++		type = "d";
++
++		port {
++			hdmi_con: endpoint {
++				remote-endpoint = <&lt9611_out>;
++			};
++		};
++	};
++
++	
++
++	/* EVB +1V8_S0 / +3V3_S0: switched by CARRIER_STBY# & CARRIER_PWR_ON */
++	vreg_evb_1v8_s0: regulator-evb-1v8-s0 {
++		compatible = "regulator-fixed";
++		regulator-name = "evb_1v8_s0";
++		regulator-min-microvolt = <1800000>;
++		regulator-max-microvolt = <1800000>;
++		regulator-always-on;
++		regulator-boot-on;
++	};
++
++	vreg_evb_3v3_s0: regulator-evb-3v3-s0 {
++		compatible = "regulator-fixed";
++		regulator-name = "evb_3v3_s0";
++		regulator-min-microvolt = <3300000>;
++		regulator-max-microvolt = <3300000>;
++		regulator-always-on;
++		regulator-boot-on;
++	};
++
++	/*
++	 * microSD VDD (EVB U43, fixed 3.3 V) enabled by SDIO_PWR_EN = SoC GPIO40.
++	 * SDIO_PWR_EN also switches the EVB SDIO mux to the microSD slot.
++	 */
++	vreg_sd_vdd: regulator-sd-vdd {
++		compatible = "regulator-fixed";
++		regulator-name = "sd_vdd_3v3";
++		regulator-min-microvolt = <3300000>;
++		regulator-max-microvolt = <3300000>;
++		gpio = <&tlmm 40 GPIO_ACTIVE_HIGH>;
++		enable-active-high;
++		startup-delay-us = <5000>;
++		vin-supply = <&vreg_evb_3v3_s0>;
++		pinctrl-0 = <&sd_pwr_en_default>;
++		pinctrl-names = "default";
++	};
++};
++
++&apps_rsc {
++	regulators-0 {
++		compatible = "qcom,pm8150-rpmh-regulators";
++		qcom,pmic-id = "a";
++
++		vreg_s3a: smps3 {
++			regulator-name = "vreg_s3a";
++			regulator-min-microvolt = <600000>;
++			regulator-max-microvolt = <650000>;
++			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
++		};
++
++		vreg_s4a: smps4 {
++			regulator-name = "vreg_s4a";
++			regulator-min-microvolt = <1800000>;
++			regulator-max-microvolt = <1829000>;
++			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
++		};
++
++		vreg_s5a: smps5 {
++			regulator-name = "vreg_s5a";
++			regulator-min-microvolt = <1896000>;
++			regulator-max-microvolt = <2040000>;
++			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
++		};
++
++		vreg_s6a: smps6 {
++			regulator-name = "vreg_s6a";
++			regulator-min-microvolt = <1304000>;
++			regulator-max-microvolt = <1404000>;
++			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
++		};
++
++		vreg_l1a: ldo1 {
++			regulator-name = "vreg_l1a";
++			regulator-min-microvolt = <488000>;
++			regulator-max-microvolt = <852000>;
++			regulator-initial-mode = <RPMH_REGULATOR_MODE_LPM>;
++			regulator-allow-set-load;
++			regulator-allowed-modes = <RPMH_REGULATOR_MODE_LPM
++						   RPMH_REGULATOR_MODE_HPM>;
++		};
++
++		vreg_l2a: ldo2 {
++			regulator-name = "vreg_l2a";
++			regulator-min-microvolt = <1800000>;
++			regulator-max-microvolt = <2960000>;
++			regulator-initial-mode = <RPMH_REGULATOR_MODE_LPM>;
++			regulator-allow-set-load;
++			regulator-allowed-modes = <RPMH_REGULATOR_MODE_LPM
++						   RPMH_REGULATOR_MODE_HPM>;
++		};
++
++		vreg_l3a: ldo3 {
++			regulator-name = "vreg_l3a";
++			regulator-min-microvolt = <1000000>;
++			regulator-max-microvolt = <1248000>;
++			regulator-initial-mode = <RPMH_REGULATOR_MODE_LPM>;
++			regulator-allow-set-load;
++			regulator-allowed-modes = <RPMH_REGULATOR_MODE_LPM
++						   RPMH_REGULATOR_MODE_HPM>;
++		};
++
++		vreg_l5a: ldo5 {
++			regulator-name = "vreg_l5a";
++			regulator-min-microvolt = <875000>;
++			regulator-max-microvolt = <975000>;
++			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
++			regulator-allow-set-load;
++			regulator-allowed-modes = <RPMH_REGULATOR_MODE_LPM
++						   RPMH_REGULATOR_MODE_HPM>;
++		};
++
++		vreg_l7a: ldo7 {
++			regulator-name = "vreg_l7a";
++			regulator-min-microvolt = <1800000>;
++			regulator-max-microvolt = <1900000>;
++			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
++			regulator-allow-set-load;
++			regulator-allowed-modes = <RPMH_REGULATOR_MODE_LPM
++						   RPMH_REGULATOR_MODE_HPM>;
++		};
++
++		vreg_l8a: ldo8 {
++			regulator-name = "vreg_l8a";
++			regulator-min-microvolt = <1150000>;
++			regulator-max-microvolt = <1350000>;
++			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
++			regulator-allow-set-load;
++			regulator-allowed-modes = <RPMH_REGULATOR_MODE_LPM
++						   RPMH_REGULATOR_MODE_HPM>;
++		};
++
++		vreg_l10a: ldo10 {
++			regulator-name = "vreg_l10a";
++			regulator-min-microvolt = <2950000>;
++			regulator-max-microvolt = <3312000>;
++			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
++			regulator-allow-set-load;
++			regulator-allowed-modes = <RPMH_REGULATOR_MODE_LPM
++						   RPMH_REGULATOR_MODE_HPM>;
++		};
++
++		vreg_l11a: ldo11 {
++			regulator-name = "vreg_l11a";
++			regulator-min-microvolt = <1232000>;
++			regulator-max-microvolt = <1260000>;
++			regulator-initial-mode = <RPMH_REGULATOR_MODE_LPM>;
++			regulator-allow-set-load;
++			regulator-allowed-modes = <RPMH_REGULATOR_MODE_LPM
++						   RPMH_REGULATOR_MODE_HPM>;
++		};
++
++		vreg_l12a: ldo12 {
++			regulator-name = "vreg_l12a";
++			regulator-min-microvolt = <1800000>;
++			regulator-max-microvolt = <1890000>;
++			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
++		};
++
++		vreg_l13a: ldo13 {
++			regulator-name = "vreg_l13a";
++			regulator-min-microvolt = <3000000>;
++			regulator-max-microvolt = <3230000>;
++			regulator-initial-mode = <RPMH_REGULATOR_MODE_LPM>;
++			regulator-allow-set-load;
++			regulator-allowed-modes = <RPMH_REGULATOR_MODE_LPM
++						   RPMH_REGULATOR_MODE_HPM>;
++		};
++
++		vreg_l15a: ldo15 {
++			regulator-name = "vreg_l15a";
++			regulator-min-microvolt = <1800000>;
++			regulator-max-microvolt = <1904000>;
++			regulator-initial-mode = <RPMH_REGULATOR_MODE_LPM>;
++			regulator-allow-set-load;
++			regulator-allowed-modes = <RPMH_REGULATOR_MODE_LPM
++						   RPMH_REGULATOR_MODE_HPM>;
++		};
++
++		vreg_l16a: ldo16 {
++			regulator-name = "vreg_l16a";
++			regulator-min-microvolt = <3000000>;
++			regulator-max-microvolt = <3312000>;
++			regulator-initial-mode = <RPMH_REGULATOR_MODE_LPM>;
++			regulator-allow-set-load;
++			regulator-allowed-modes = <RPMH_REGULATOR_MODE_LPM
++						   RPMH_REGULATOR_MODE_HPM>;
++		};
++
++		vreg_l17a: ldo17 {
++			regulator-name = "vreg_l17a";
++			regulator-min-microvolt = <2950000>;
++			regulator-max-microvolt = <3312000>;
++			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
++		};
++	};
++};
++
++&ethernet {
++	pinctrl-0 = <&ethernet_defaults>;
++	pinctrl-names = "default";
++
++	phy-handle = <&rgmii_phy>;
++	phy-mode = "rgmii";
++	max-speed = <1000>;
++
++	snps,mtl-rx-config = <&mtl_rx_setup>;
++	snps,mtl-tx-config = <&mtl_tx_setup>;
++	snps,rx-prog-swap;
++
++	snps,reset-gpio = <&tlmm 91 GPIO_ACTIVE_HIGH>;
++	snps,reset-delays-us = <0 100000 100000>;
++
++	status = "okay";
++
++	mdio: mdio {
++		compatible = "snps,dwmac-mdio";
++		#address-cells = <1>;
++		#size-cells = <0>;
++
++		rgmii_phy: phy@1 {
++			compatible = "ethernet-phy-ieee802.3-c22";
++			reg = <0x1>;
++
++			interrupts-extended = <&tlmm 121 IRQ_TYPE_EDGE_FALLING>;
++			device_type = "ethernet-phy";
++		};
++	};
++
++	mtl_rx_setup: rx-queues-config {
++		snps,rx-queues-to-use = <1>;
++		snps,rx-sched-sp;
++
++		queue0 {
++			snps,dcb-algorithm;
++			snps,map-to-dma-channel = <0x0>;
++			snps,route-up;
++			snps,priority = <0x1>;
++		};
++	};
++
++	mtl_tx_setup: tx-queues-config {
++		snps,tx-queues-to-use = <1>;
++		snps,tx-sched-wrr;
++
++		queue0 {
++			snps,weight = <0x10>;
++			snps,dcb-algorithm;
++			snps,priority = <0x0>;
++		};
++	};
++};
++
++&gpi_dma0 {
++	status = "okay";
++};
++
++&gpi_dma1 {
++	status = "okay";
++};
++
++&gpu {
++	status = "okay";
++};
++
++&gpu_zap_shader {
++	firmware-name = "qcom/qcs615/a612_zap.mbn";
++	/* EL2 (KVM) boot: no zap shader, same as talos-el2.dtso */
++	status = "disabled";
++};
++
++&i2c1 {
++	clock-frequency = <400000>;
++	status = "okay";
++};
++
++&i2c3 {
++	status = "okay";
++
++	/* SoM U8 PCF85263A, INTA_N -> GPIO76 (net "GPIO_64_RTC_INT_N") */
++	rtc@51 {
++		compatible = "nxp,pcf85263";
++		reg = <0x51>;
++		interrupts-extended = <&tlmm 76 IRQ_TYPE_LEVEL_LOW>;
++		#clock-cells = <0>;
++		quartz-load-femtofarads = <12500>;
++	};
++
++	/*
++	 * 0x6c on this bus: SoM backlight PWM generator IS31FL3293 (behind a
++	 * BSD235N level shifter), no upstream driver -> not described.
++	 */
++
++	/* SoM U5 LT9611UXD: CSCL/CSDA on GPIO18/19 (QUP3), RST_N GPIO70, INT GPIO71 */
++	hdmi-bridge@41 {
++		compatible = "lontium,lt9611uxd";
++		reg = <0x41>;
++		dsi-lanes = <4>;
++		reset-gpios = <&tlmm 70 GPIO_ACTIVE_HIGH>;
++		interrupts-extended = <&tlmm 71 IRQ_TYPE_EDGE_FALLING>;
++
++		ports {
++			#address-cells = <1>;
++			#size-cells = <0>;
++
++			port@0 {
++				reg = <0>;
++				lt9611_a: endpoint {
++					remote-endpoint = <&mdss_dsi0_out>;
++				};
++			};
++
++			port@2 {
++				reg = <2>;
++				lt9611_out: endpoint {
++					remote-endpoint = <&hdmi_con>;
++				};
++			};
++		};
++	};
++};
++
++&i2c5 {
++        clock-frequency = <400000>;
++        status = "okay";
++
++	/* SoM U14 AT24CM01, WP on GPIO84 (pulled up = protected) */
++	eeprom@50 {
++		compatible = "atmel,24c1024";
++		wp-gpios = <&tlmm 84 GPIO_ACTIVE_HIGH>;
++		reg = <0x50>;
++		pagesize = <256>;
++		size = <131072>;
++		address-width = <16>;
++	};
++
++	/* EVB U41, ADR0 = GND; needs SYS_MCLK running to answer on I2C */
++	sgtl5000: codec@a {
++		compatible = "fsl,sgtl5000";
++		reg = <0x0a>;
++		clocks = <&sgtl5000_clk>;
++		#sound-dai-cells = <0>;
++		/* EVB U41: VDDA = 3V3_S0, VDDIO = VDDD = 1V8_S0 */
++		VDDA-supply = <&vreg_evb_3v3_s0>;
++		VDDIO-supply = <&vreg_evb_1v8_s0>;
++		VDDD-supply = <&vreg_evb_1v8_s0>;
++	};
++
++};
++
++&i2c7 {
++	clock-frequency = <100000>;
++	status = "okay";
++	qcom,load-firmware;
++};
++
++&mdss {
++	status = "okay";
++};
++
++&mdss_dp0 {
++	status = "okay";
++};
++
++&mdss_dp0_out {
++	link-frequencies = /bits/ 64 <1620000000 2700000000 5400000000>;
++	remote-endpoint = <&dp0_connector_in>;
++};
++
++&mdss_dsi0 {
++	vdda-supply = <&vreg_l11a>;
++	status = "okay";
++};
++
++&mdss_dsi0_out {
++	remote-endpoint = <&lt9611_a>;
++	data-lanes = <0 1 2 3>;
++};
++
++&mdss_dsi0_phy {
++	vcca-supply = <&vreg_l5a>;
++	status = "okay";
++};
++
++&pcie {
++	pinctrl-0 = <&pcie_default_state>;
++	pinctrl-names = "default";
++
++	status = "okay";
++};
++
++&pcie_phy {
++	vdda-phy-supply = <&vreg_l5a>;
++	vdda-pll-supply = <&vreg_l12a>;
++
++	status = "okay";
++};
++
++&pcie_port0 {
++	reset-gpios = <&tlmm 89 GPIO_ACTIVE_LOW>;
++	wake-gpios = <&tlmm 100 GPIO_ACTIVE_LOW>;
++};
++
++&pon_pwrkey {
++	status = "okay";
++};
++
++&pon_resin {
++	linux,code = <KEY_VOLUMEDOWN>;
++
++	status = "okay";
++};
++
++&qupv3_id_0 {
++	status = "okay";
++};
++
++&qupv3_id_1 {
++	status = "okay";
++};
++
++&remoteproc_adsp {
++	firmware-name = "qcom/qcs615/adsp.mbn";
++	/* EL2 (KVM) boot, from talos-el2.dtso */
++	iommus = <&apps_smmu 0x1720 0x0>;
++
++	status = "okay";
++};
++
++&remoteproc_cdsp {
++	firmware-name = "qcom/qcs615/cdsp.mbn";
++	/* EL2 (KVM) boot, from talos-el2.dtso */
++	iommus = <&apps_smmu 0x1080 0x0>;
++
++	status = "okay";
++};
++
++&sdhc_1 {
++	pinctrl-0 = <&sdc1_state_on>;
++	pinctrl-1 = <&sdc1_state_off>;
++	pinctrl-names = "default", "sleep";
++
++	bus-width = <8>;
++	mmc-ddr-1_8v;
++	mmc-hs200-1_8v;
++	mmc-hs400-1_8v;
++	mmc-hs400-enhanced-strobe;
++	vmmc-supply = <&vreg_l17a>;
++	vqmmc-supply = <&vreg_s4a>;
++
++	non-removable;
++	no-sd;
++	no-sdio;
++
++	status = "okay";
++};
++
++&sdhc_2 {
++	pinctrl-0 = <&sdc2_state_on>;
++	pinctrl-1 = <&sdc2_state_off>;
++	pinctrl-names = "default", "sleep";
++
++	bus-width = <4>;
++	cd-gpios = <&tlmm 99 GPIO_ACTIVE_LOW>;
++	/* EVB ties SDIO_WP to GND: card never write-protected */
++	disable-wp;
++
++	vmmc-supply = <&vreg_sd_vdd>;
++	vqmmc-supply = <&vreg_l2a>;
++
++	status = "okay";
++};
++
++&tlmm {
++	ethernet_defaults: ethernet-defaults-state {
++		mdc-pins {
++			pins = "gpio113";
++			function = "rgmii";
++			bias-pull-up;
++		};
++
++		mdio-pins {
++			pins = "gpio114";
++			function = "rgmii";
++			bias-pull-up;
++		};
++
++		rgmii-rx-pins {
++			pins = "gpio81", "gpio82", "gpio83", "gpio102", "gpio103", "gpio112";
++			function = "rgmii";
++			bias-disable;
++			drive-strength = <2>;
++		};
++
++		rgmii-tx-pins {
++			pins = "gpio92", "gpio93", "gpio94", "gpio95", "gpio96", "gpio97";
++			function = "rgmii";
++			bias-pull-up;
++			drive-strength = <16>;
++		};
++
++		phy-intr-pins {
++			pins = "gpio121";
++			function = "gpio";
++			bias-disable;
++			drive-strength = <8>;
++		};
++
++		/* GBE_RST: GPIO91, inverted by Q7 (high = PHY in reset) */
++		phy-reset-pins {
++			pins = "gpio91";
++			function = "gpio";
++			bias-disable;
++			drive-strength = <2>;
++		};
++	};
++
++	sd_pwr_en_default: sd-pwr-en-default-state {
++		pins = "gpio40";
++		function = "gpio";
++		bias-disable;
++		drive-strength = <2>;
++	};
++
++	pcie_default_state: pcie-default-state {
++		clkreq-pins {
++			pins = "gpio90";
++			function = "pcie_clk_req";
++			drive-strength = <2>;
++			bias-pull-up;
++		};
++
++		perst-pins {
++			pins = "gpio89";
++			function = "gpio";
++			drive-strength = <2>;
++			bias-disable;
++		};
++
++		wake-pins {
++			pins = "gpio100";
++			function = "gpio";
++			drive-strength = <2>;
++			bias-pull-up;
++		};
++	};
++};
++
++&uart0 {
++	status = "okay";
++};
++
++/* SMARC SER2 (GPIO6-9, QUP6 4-wire UART): EVB J14 / M.2 Key E */
++&uart6 {
++	status = "okay";
++};
++
++&usb_1 {
++	dr_mode = "host";
++
++	status = "okay";
++};
++
++&usb_2 {
++	dr_mode = "host";
++
++	status = "okay";
++};
++
++&usb_hsphy_1 {
++	vdd-supply = <&vreg_l5a>;
++	vdda-pll-supply = <&vreg_l12a>;
++	vdda-phy-dpdm-supply = <&vreg_l13a>;
++
++	status = "okay";
++};
++
++&usb_hsphy_2 {
++	vdd-supply = <&vreg_l5a>;
++	vdda-pll-supply = <&vreg_l12a>;
++	vdda-phy-dpdm-supply = <&vreg_l13a>;
++
++	status = "okay";
++};
++
++&usb_qmpphy {
++	vdda-phy-supply = <&vreg_l5a>;
++	vdda-pll-supply = <&vreg_l12a>;
++
++	status = "okay";
++};
++
++&usb_qmpphy_2 {
++	vdda-phy-supply = <&vreg_l11a>;
++	vdda-pll-supply = <&vreg_l5a>;
++
++	status = "okay";
++};
++
++&venus {
++	/* EL2 (KVM) boot, from talos-el2.dtso */
++	iommu-map = <VENUS_FIRMWARE &apps_smmu 0xe42 0x0 0x1>;
++	status = "okay";
++};

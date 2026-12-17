@@ -1,0 +1,66 @@
+From 6db2de0955c8215069a0dd43241025575a425cdd Mon Sep 17 00:00:00 2001
+From: Matteo Lisi <matteo.lisi@engicam.com>
+Date: Fri, 11 Dec 2026 15:45:23 +0100
+Subject: [PATCH 5/7] pinctrl: qcom: qcs615-lpass-lpi: add quinary MI2S
+ functions
+
+Add the QUI_MI2S functions on LPI GPIO 18 (SCK), 21 (WS) and 20/22
+(DATA0/DATA1), mux value 3, as used by the Engicam SmarCore IQ6 for
+SMARC I2S0. Values taken from the downstream sm6150 LPI pinctrl.
+
+
+Upstream-Status: Pending
+---
+ drivers/pinctrl/qcom/pinctrl-qcs615-lpass-lpi.c | 17 +++++++++++++----
+ 1 file changed, 13 insertions(+), 4 deletions(-)
+
+diff --git a/drivers/pinctrl/qcom/pinctrl-qcs615-lpass-lpi.c b/drivers/pinctrl/qcom/pinctrl-qcs615-lpass-lpi.c
+index 657b11fd7255..ef00aa4210ac 100644
+--- a/drivers/pinctrl/qcom/pinctrl-qcs615-lpass-lpi.c
++++ b/drivers/pinctrl/qcom/pinctrl-qcs615-lpass-lpi.c
+@@ -21,6 +21,9 @@ enum lpass_lpi_functions {
+ 	LPI_MUX_dmic1_data,
+ 	LPI_MUX_dmic2_clk,
+ 	LPI_MUX_dmic2_data,
++	LPI_MUX_qui_mi2s_sclk,
++	LPI_MUX_qui_mi2s_ws,
++	LPI_MUX_qui_mi2s_data,
+ 	LPI_MUX_gpio,
+ 	LPI_MUX__,
+ };
+@@ -101,6 +104,9 @@ static const char * const dmic1_clk_groups[] = { "gpio26" };
+ static const char * const dmic1_data_groups[] = { "gpio27" };
+ static const char * const dmic2_clk_groups[] = { "gpio28" };
+ static const char * const dmic2_data_groups[] = { "gpio29" };
++static const char * const qui_mi2s_sclk_groups[] = { "gpio18" };
++static const char * const qui_mi2s_ws_groups[] = { "gpio21" };
++static const char * const qui_mi2s_data_groups[] = { "gpio20", "gpio22" };
+ 
+ static const struct lpi_pingroup qcs615_groups[] = {
+ 	LPI_PINGROUP(0,  LPI_NO_SLEW, _, _, _, _),
+@@ -121,11 +127,11 @@ static const struct lpi_pingroup qcs615_groups[] = {
+ 	LPI_PINGROUP(15, LPI_NO_SLEW, _, _, _, _),
+ 	LPI_PINGROUP(16, LPI_NO_SLEW, _, _, _, _),
+ 	LPI_PINGROUP(17, LPI_NO_SLEW, _, _, _, _),
+-	LPI_PINGROUP(18, LPI_NO_SLEW, _, _, _, _),
++	LPI_PINGROUP(18, LPI_NO_SLEW, _, _, qui_mi2s_sclk, _),
+ 	LPI_PINGROUP(19, LPI_NO_SLEW, spkr_i2s_mclk_a, _, _, _),
+-	LPI_PINGROUP(20, LPI_NO_SLEW, _, _, _, _),
+-	LPI_PINGROUP(21, LPI_NO_SLEW, _, _, _, _),
+-	LPI_PINGROUP(22, LPI_NO_SLEW, _, _, _, _),
++	LPI_PINGROUP(20, LPI_NO_SLEW, _, _, qui_mi2s_data, _),
++	LPI_PINGROUP(21, LPI_NO_SLEW, _, _, qui_mi2s_ws, _),
++	LPI_PINGROUP(22, LPI_NO_SLEW, _, _, qui_mi2s_data, _),
+ 	LPI_PINGROUP(23, LPI_NO_SLEW, _, _, _, _),
+ 	LPI_PINGROUP(24, LPI_NO_SLEW, _, _, _, _),
+ 	LPI_PINGROUP(25, LPI_NO_SLEW, _, _, _, _),
+@@ -146,6 +152,9 @@ static const struct lpi_function qcs615_functions[] = {
+ 	LPI_FUNCTION(dmic1_data),
+ 	LPI_FUNCTION(dmic2_clk),
+ 	LPI_FUNCTION(dmic2_data),
++	LPI_FUNCTION(qui_mi2s_sclk),
++	LPI_FUNCTION(qui_mi2s_ws),
++	LPI_FUNCTION(qui_mi2s_data),
+ };
+ 
+ static const struct lpi_pinctrl_variant_data qcs615_lpi_data = {

@@ -1,0 +1,139 @@
+From a367816ec80c108f9b8bd6337a6d015d774a9f0e Mon Sep 17 00:00:00 2001
+From: Matteo Lisi <matteo.lisi@engicam.com>
+Date: Fri, 11 Dec 2026 15:45:23 +0100
+Subject: [PATCH 7/7] arm64: dts: qcom: smarcore-iq6-starterkit: add SGTL5000
+ sound card (WIP)
+
+Add the LPASS LPI pinctrl with the QUI MI2S pin states, the q6apm BE
+DAI clocks and the SMARCORE-IQ6 sound card (SGTL5000 on QUINARY MI2S,
+codec clock provider). Needs the SMARCORE-IQ6 AudioReach topology.
+
+On talos the QUI MI2S is LPAIF I2S intf_idx 2, whose bit clocks are PRM
+ids 0x108/0x109 (SPEAKER_I2S); QUI_MI2S_EBIT (0x10C) is rejected.
+
+Status: card, topology and DSP graph come up, but playback stalls: the
+codec drives LRCLK onto SSC21 but no BCLK is seen on SSC18 (I2S0_CK,
+SoM R312), even with the pad as plain GPIO input. Hardware check pending.
+
+
+Upstream-Status: Inappropriate [board specific]
+---
+ .../boot/dts/qcom/smarcore-iq6-starterkit.dts | 108 ++++++++++++++++++
+ 1 file changed, 108 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/qcom/smarcore-iq6-starterkit.dts b/arch/arm64/boot/dts/qcom/smarcore-iq6-starterkit.dts
+index da0a6d0b46b8..af3b4eced49f 100644
+--- a/arch/arm64/boot/dts/qcom/smarcore-iq6-starterkit.dts
++++ b/arch/arm64/boot/dts/qcom/smarcore-iq6-starterkit.dts
+@@ -824,3 +824,111 @@ &venus {
+ 	iommu-map = <VENUS_FIRMWARE &apps_smmu 0xe42 0x0 0x1>;
+ 	status = "okay";
+ };
++
++/*
++ * Audio: EVB U41 SGTL5000 on SMARC I2S0 = QUINARY MI2S on LPASS LPI pins
++ * (SSC18 SCK, SSC21 WS, SSC20 DATA0 <- codec DOUT, SSC22 DATA1 -> codec DIN).
++ * The codec runs from its own 24 MHz oscillator and is I2S clock provider.
++ * Needs the SMARCORE-IQ6 AudioReach topology (qcom/qcs615/SMARCORE-IQ6-tplg.bin).
++ */
++/ {
++	sound {
++		compatible = "engicam,smarcore-iq6-sndcard";
++		model = "SMARCORE-IQ6";
++
++		pinctrl-0 = <&lpi_qui_mi2s_default>;
++		pinctrl-names = "default";
++
++		qui-mi2s-playback-dai-link {
++			link-name = "Quinary MI2S Playback";
++
++			cpu {
++				sound-dai = <&q6apmbedai QUINARY_MI2S_RX>;
++			};
++
++			codec {
++				sound-dai = <&sgtl5000>;
++			};
++
++			platform {
++				sound-dai = <&q6apm>;
++			};
++		};
++
++		qui-mi2s-capture-dai-link {
++			link-name = "Quinary MI2S Capture";
++
++			cpu {
++				sound-dai = <&q6apmbedai QUINARY_MI2S_TX>;
++			};
++
++			codec {
++				sound-dai = <&sgtl5000>;
++			};
++
++			platform {
++				sound-dai = <&q6apm>;
++			};
++		};
++	};
++};
++
++/*
++ * LPASS MI2S is clock consumer: vote the external bit clock path. On talos
++ * the QUI MI2S (LPAIF I2S idx 2) bit clocks are PRM ids 0x108/0x109, i.e.
++ * the SPEAKER_I2S ones; QUI_MI2S_EBIT (0x10C) is rejected by the ADSP.
++ */
++&q6apmbedai {
++	#address-cells = <1>;
++	#size-cells = <0>;
++
++	dai@127 {
++		reg = <QUINARY_MI2S_RX>;
++		clocks = <&q6prmcc LPASS_CLK_ID_SPEAKER_I2S_EBIT LPASS_CLK_ATTRIBUTE_COUPLE_NO>;
++		clock-names = "bclk";
++	};
++
++	dai@128 {
++		reg = <QUINARY_MI2S_TX>;
++		clocks = <&q6prmcc LPASS_CLK_ID_SPEAKER_I2S_EBIT LPASS_CLK_ATTRIBUTE_COUPLE_NO>;
++		clock-names = "bclk";
++	};
++};
++
++&soc {
++	lpass_tlmm: pinctrl@62b40000 {
++		compatible = "qcom,qcs615-lpass-lpi-pinctrl";
++		reg = <0x0 0x62b40000 0x0 0x20000>,
++		      <0x0 0x62b00000 0x0 0x10000>;
++
++		clocks = <&q6prmcc LPASS_HW_MACRO_VOTE LPASS_CLK_ATTRIBUTE_COUPLE_NO>;
++		clock-names = "core";
++
++		gpio-controller;
++		#gpio-cells = <2>;
++		gpio-ranges = <&lpass_tlmm 0 0 32>;
++
++		lpi_qui_mi2s_default: lpi-qui-mi2s-default-state {
++			sclk-pins {
++				pins = "gpio18";
++				function = "qui_mi2s_sclk";
++				drive-strength = <8>;
++				bias-disable;
++			};
++
++			ws-pins {
++				pins = "gpio21";
++				function = "qui_mi2s_ws";
++				drive-strength = <8>;
++				bias-disable;
++			};
++
++			data-pins {
++				pins = "gpio20", "gpio22";
++				function = "qui_mi2s_data";
++				drive-strength = <8>;
++				bias-disable;
++			};
++		};
++	};
++};

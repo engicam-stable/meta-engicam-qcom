@@ -1,0 +1,145 @@
+From db4c666354c84c7133787afbe713ec90a7171553 Mon Sep 17 00:00:00 2001
+From: Matteo Lisi <matteo.lisi@engicam.com>
+Date: Thu, 17 Dec 2026 11:48:51 +0100
+Subject: [PATCH 13/13] arm64: dts: qcom: smarcore-iq6-starterkit-lvds: drive
+ the panel on channel B
+
+The panel cable is on EVB J3 pins 23-38 (SMARC LVDS1, SN65DSI84 channel
+B): with the bridge in single-link mode on channel A the panel stays
+black, even with the bridge test pattern.
+
+- describe the panel as a dual-link panel-lvds (odd pixels on port@0,
+  even pixels on port@1) and link both bridge outputs to it
+- enable engicam,lvds-pixel-double: userspace sees 1280x800, the
+  bridge gets 2560x800 at 142.2 MHz and each channel carries the whole
+  image
+- use the Ampire 1280x800 timings at 71.1 MHz with a longer vertical
+  blanking (vfp 35, vsync 2, vbp 8): with vfp 3 the DPU programmable
+  fetch has no room and the display underruns
+- leave the bridge IRQ out: the driver polls the error status
+
+Tested on the starter kit with Weston: 58 Hz, no underruns, no DSI or
+bridge errors.
+
+
+Upstream-Status: Inappropriate [board specific]
+---
+ .../dts/qcom/smarcore-iq6-starterkit-lvds.dts | 72 ++++++++++++++++---
+ 1 file changed, 62 insertions(+), 10 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/smarcore-iq6-starterkit-lvds.dts b/arch/arm64/boot/dts/qcom/smarcore-iq6-starterkit-lvds.dts
+index 856c84480141..35548dac1e4b 100644
+--- a/arch/arm64/boot/dts/qcom/smarcore-iq6-starterkit-lvds.dts
++++ b/arch/arm64/boot/dts/qcom/smarcore-iq6-starterkit-lvds.dts
+@@ -4,8 +4,14 @@
+  *
+  * Same board as smarcore-iq6-starterkit, with the SoM assembled for LVDS:
+  * DSI0 goes to SoM U6 SN65DSI84 (DSI to LVDS) instead of U5 LT9611UXD
+- * (DSI to HDMI). SN65DSI84 channel A drives SMARC LVDS0, wired to the EVB
+- * LVDS connector. Everything else is unchanged.
++ * (DSI to HDMI). Everything else is unchanged.
++ *
++ * The 1280x800 panel cable is on EVB J3 pins 23-38 (SMARC LVDS1), which
++ * is SN65DSI84 channel B, and the bridge has no single-link mode on
++ * channel B. The bridge therefore runs in dual-link mode with pixel
++ * doubling (engicam,lvds-pixel-double): userspace sees 1280x800, the
++ * display controller stretches it to 2560x800 at twice the pixel clock,
++ * and each LVDS channel carries the whole 1280x800 image.
+  */
+ 
+ #include "smarcore-iq6-starterkit.dts"
+@@ -33,14 +39,51 @@ lcd0_backlight: backlight-lcd0 {
+ 		default-on;
+ 	};
+ 
++	/*
++	 * Ampire AM-1280800N3TZQW-T00H timings with a longer vertical blanking:
++	 * with the panel-simple timings (vfp 3) the DPU programmable fetch
++	 * has no room and the display underruns.
++	 */
+ 	panel-lvds0 {
+-		compatible = "ampire,am-1280800n3tzqw-t00h";
++		compatible = "panel-lvds";
+ 		power-supply = <&vreg_lcd0_vdd>;
+ 		backlight = <&lcd0_backlight>;
++		width-mm = <217>;
++		height-mm = <136>;
++		data-mapping = "vesa-24";
++
++		panel-timing {
++			clock-frequency = <71100000>;
++			hactive = <1280>;
++			vactive = <800>;
++			hfront-porch = <40>;
++			hsync-len = <80>;
++			hback-porch = <40>;
++			vfront-porch = <35>;
++			vsync-len = <2>;
++			vback-porch = <8>;
++		};
++
++		ports {
++			#address-cells = <1>;
++			#size-cells = <0>;
++
++			port@0 {
++				reg = <0>;
++				dual-lvds-odd-pixels;
++
++				panel_lvds0_in_odd: endpoint {
++					remote-endpoint = <&sn65dsi84_out_a>;
++				};
++			};
++
++			port@1 {
++				reg = <1>;
++				dual-lvds-even-pixels;
+ 
+-		port {
+-			panel_lvds0_in: endpoint {
+-				remote-endpoint = <&sn65dsi84_out_a>;
++				panel_lvds0_in_even: endpoint {
++					remote-endpoint = <&sn65dsi84_out_b>;
++				};
+ 			};
+ 		};
+ 	};
+@@ -52,14 +95,15 @@ &i2c3 {
+ 	/delete-node/ hdmi-bridge@41;
+ 
+ 	/*
+-	 * SoM U6 SN65DSI84: ADDR pulled up (0x2d), EN on GPIO42, IRQ on GPIO60.
+-	 * REFCLK is not fitted: the bridge is clocked by the DSI clock lane.
++	 * SoM U6 SN65DSI84: ADDR pulled up (0x2d), EN on GPIO42. REFCLK is not
++	 * fitted: the bridge is clocked by the DSI clock lane. The IRQ line
++	 * (GPIO60) is left out: the driver then polls the error status.
+ 	 */
+ 	lvds-bridge@2d {
+ 		compatible = "ti,sn65dsi84";
+ 		reg = <0x2d>;
+ 		enable-gpios = <&tlmm 42 GPIO_ACTIVE_HIGH>;
+-		interrupts-extended = <&tlmm 60 IRQ_TYPE_LEVEL_HIGH>;
++		engicam,lvds-pixel-double;
+ 
+ 		ports {
+ 			#address-cells = <1>;
+@@ -78,7 +122,15 @@ port@2 {
+ 				reg = <2>;
+ 
+ 				sn65dsi84_out_a: endpoint {
+-					remote-endpoint = <&panel_lvds0_in>;
++					remote-endpoint = <&panel_lvds0_in_odd>;
++				};
++			};
++
++			port@3 {
++				reg = <3>;
++
++				sn65dsi84_out_b: endpoint {
++					remote-endpoint = <&panel_lvds0_in_even>;
+ 				};
+ 			};
+ 		};
+-- 
+2.43.0
+

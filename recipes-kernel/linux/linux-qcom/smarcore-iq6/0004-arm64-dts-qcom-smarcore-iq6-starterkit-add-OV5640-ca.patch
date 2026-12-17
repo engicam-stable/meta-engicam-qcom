@@ -1,0 +1,202 @@
+From b3b67af4e7e50efb7e0d0040ff507975d9fbc786 Mon Sep 17 00:00:00 2001
+From: Matteo Lisi <matteo.lisi@engicam.com>
+Date: Fri, 11 Dec 2026 10:26:53 +0100
+Subject: [PATCH 4/7] arm64: dts: qcom: smarcore-iq6-starterkit: add OV5640
+ cameras
+
+Describe the two Engicam OV5640 camera modules on the EVB CSI connectors
+(2 data lanes each):
+ - SMARC CSI0 / J39: CSIPHY0, CCI bus 0, PWR# GPIO28, RST# GPIO74
+ - SMARC CSI1 / J53: CSIPHY1, CCI bus 1, PWR# GPIO29, RST# GPIO75
+Both use CAM_MCK on GPIO30 (MCLK2, 24 MHz). The sensor is mounted upside
+down on the module, so set rotation = <180>.
+
+Run both CCI buses at 400 kHz (OV5640 SCCB maximum) instead of 1 MHz.
+
+The CSI1 camera is disabled for now (SMARCORE_CSI1_CAM = 0): every
+transfer on CCI master 1 times out (no done/NACK irq), even with no
+sensor answering, while master 0 behaves correctly. Disabling it lets
+CAMSS complete the media graph so CSI0 can stream.
+
+Tested: CSI0 streams 1280x720 UYVY at 30 fps through
+csiphy0 -> csid0 -> vfe0_rdi0 -> /dev/video0.
+
+
+Upstream-Status: Inappropriate [board specific]
+---
+ .../boot/dts/qcom/smarcore-iq6-starterkit.dts | 141 ++++++++++++++++++
+ 1 file changed, 141 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/qcom/smarcore-iq6-starterkit.dts b/arch/arm64/boot/dts/qcom/smarcore-iq6-starterkit.dts
+index 4d8b705d16ff..da0a6d0b46b8 100644
+--- a/arch/arm64/boot/dts/qcom/smarcore-iq6-starterkit.dts
++++ b/arch/arm64/boot/dts/qcom/smarcore-iq6-starterkit.dts
+@@ -7,6 +7,7 @@
+  */
+ /dts-v1/;
+ 
++#include <dt-bindings/clock/qcom,qcs615-camcc.h>
+ #include <dt-bindings/gpio/gpio.h>
+ #include <dt-bindings/media/qcom,qcs615-venus.h>
+ #include <dt-bindings/regulator/qcom,rpmh-regulator.h>
+@@ -14,6 +15,9 @@
+ #include "talos.dtsi"
+ #include "pm8150.dtsi"
+ 
++/* CSI1 (J53) camera; 0 drops the OV5640 node and the csiphy1 endpoint */
++#define SMARCORE_CSI1_CAM 1
++
+ / {
+ 	model = "Engicam SmarCore IQ6 Starter Kit";
+ 	compatible = "engicam,smarcore-iq6-starterkit", "qcom,qcs615", "qcom,sm6150";
+@@ -277,6 +281,127 @@ vreg_l17a: ldo17 {
+ 	};
+ };
+ 
++/*
++ * Cameras: OV5640, 2 data lanes each, on the EVB CSI connectors.
++ *  SMARC CSI0 -> EVB J39: CSIPHY0, I2C_CAM0 = CCI bus 0 (GPIO32/33),
++ *                         CAM0_PWR# = GPIO28, CAM0_RST# = GPIO74
++ *  SMARC CSI1 -> EVB J53: CSIPHY1, I2C_CAM1 = CCI bus 1 (GPIO34/35),
++ *                         CAM1_PWR# = GPIO29, CAM1_RST# = GPIO75
++ * Both share CAM_MCK = GPIO30 (cam_mclk2), muxed from the CCI node so the
++ * two sensors do not compete for the same pin.
++ */
++&camss {
++	vdd-csiphy-1p2-supply = <&vreg_l11a>;
++	vdd-csiphy-1p8-supply = <&vreg_l12a>;
++
++	status = "okay";
++
++	ports {
++		#address-cells = <1>;
++		#size-cells = <0>;
++
++		port@0 {
++			reg = <0>;
++
++			csiphy0_ep: endpoint {
++				data-lanes = <0 1>;
++				remote-endpoint = <&ov5640_cam0_ep>;
++			};
++		};
++
++#if SMARCORE_CSI1_CAM
++		port@1 {
++			reg = <1>;
++
++			csiphy1_ep: endpoint {
++				data-lanes = <0 1>;
++				remote-endpoint = <&ov5640_cam1_ep>;
++			};
++		};
++#endif
++	};
++};
++
++&cci {
++	pinctrl-0 = <&cci_i2c0_default &cci_i2c1_default &cam2_default>;
++	pinctrl-names = "default";
++
++	status = "okay";
++};
++
++&cci_i2c0 {
++	/* OV5640 SCCB is specified up to 400 kHz */
++	clock-frequency = <400000>;
++
++	camera@3c {
++		compatible = "ovti,ov5640";
++		reg = <0x3c>;
++
++		clocks = <&camcc CAM_CC_MCLK2_CLK>;
++		clock-names = "xclk";
++		assigned-clocks = <&camcc CAM_CC_MCLK2_CLK>;
++		assigned-clock-rates = <24000000>;
++
++		powerdown-gpios = <&tlmm 28 GPIO_ACTIVE_HIGH>;
++		reset-gpios = <&tlmm 74 GPIO_ACTIVE_LOW>;
++		pinctrl-0 = <&cam0_ctrl_default>;
++		pinctrl-names = "default";
++
++		/* Sensor is mounted upside down on the Engicam camera module */
++		rotation = <180>;
++
++		/* AVDD/DVDD are generated on the camera module */
++		DOVDD-supply = <&vreg_evb_1v8_s0>;
++		AVDD-supply = <&vreg_evb_3v3_s0>;
++		DVDD-supply = <&vreg_evb_1v8_s0>;
++
++		port {
++			ov5640_cam0_ep: endpoint {
++				clock-lanes = <0>;
++				data-lanes = <1 2>;
++				remote-endpoint = <&csiphy0_ep>;
++			};
++		};
++	};
++};
++
++&cci_i2c1 {
++	clock-frequency = <400000>;
++
++#if SMARCORE_CSI1_CAM
++	camera@3c {
++		compatible = "ovti,ov5640";
++		reg = <0x3c>;
++
++		clocks = <&camcc CAM_CC_MCLK2_CLK>;
++		clock-names = "xclk";
++		assigned-clocks = <&camcc CAM_CC_MCLK2_CLK>;
++		assigned-clock-rates = <24000000>;
++
++		powerdown-gpios = <&tlmm 29 GPIO_ACTIVE_HIGH>;
++		reset-gpios = <&tlmm 75 GPIO_ACTIVE_LOW>;
++		pinctrl-0 = <&cam1_ctrl_default>;
++		pinctrl-names = "default";
++
++		/* Sensor is mounted upside down on the Engicam camera module */
++		rotation = <180>;
++
++		/* AVDD/DVDD are generated on the camera module */
++		DOVDD-supply = <&vreg_evb_1v8_s0>;
++		AVDD-supply = <&vreg_evb_3v3_s0>;
++		DVDD-supply = <&vreg_evb_1v8_s0>;
++
++		port {
++			ov5640_cam1_ep: endpoint {
++				clock-lanes = <0>;
++				data-lanes = <1 2>;
++				remote-endpoint = <&csiphy1_ep>;
++			};
++		};
++	};
++#endif
++};
++
+ &ethernet {
+ 	pinctrl-0 = <&ethernet_defaults>;
+ 	pinctrl-names = "default";
+@@ -596,6 +721,22 @@ phy-reset-pins {
+ 		};
+ 	};
+ 
++	cam0_ctrl_default: cam0-ctrl-default-state {
++		/* CAM0_PWR# (GPIO28), CAM0_RST# (GPIO74) */
++		pins = "gpio28", "gpio74";
++		function = "gpio";
++		drive-strength = <2>;
++		bias-disable;
++	};
++
++	cam1_ctrl_default: cam1-ctrl-default-state {
++		/* CAM1_PWR# (GPIO29), CAM1_RST# (GPIO75) */
++		pins = "gpio29", "gpio75";
++		function = "gpio";
++		drive-strength = <2>;
++		bias-disable;
++	};
++
+ 	sd_pwr_en_default: sd-pwr-en-default-state {
+ 		pins = "gpio40";
+ 		function = "gpio";

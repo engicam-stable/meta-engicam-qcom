@@ -1,0 +1,124 @@
+From e32005d07d2019f6e17317c72cc704cc02a474e3 Mon Sep 17 00:00:00 2001
+From: Matteo Lisi <matteo.lisi@engicam.com>
+Date: Thu, 17 Dec 2026 11:48:51 +0100
+Subject: [PATCH 12/13] drm/bridge: ti-sn65dsi83: add dual-link pixel doubling
+
+On the Engicam SmarCore IQ6 starter kit the LVDS panel is wired to
+SN65DSI84 channel B only, and the bridge has no single-link mode on
+channel B.
+
+Add the engicam,lvds-pixel-double property. With it, and with a
+dual-link panel, the bridge keeps the panel mode for userspace and asks
+the DSI host for a mode twice as wide at twice the pixel clock. Every
+pixel then reaches both channels, so channel B carries the whole image.
+The display controller stretches its planes to fill the wider mode.
+
+Reject modes whose doubled DSI clock exceeds the 500 MHz limit of the
+bridge.
+
+
+Upstream-Status: Inappropriate [board specific]
+---
+ drivers/gpu/drm/bridge/ti-sn65dsi83.c | 56 +++++++++++++++++++++++++++
+ 1 file changed, 56 insertions(+)
+
+diff --git a/drivers/gpu/drm/bridge/ti-sn65dsi83.c b/drivers/gpu/drm/bridge/ti-sn65dsi83.c
+index 0411c235adbc..adc979e31a9a 100644
+--- a/drivers/gpu/drm/bridge/ti-sn65dsi83.c
++++ b/drivers/gpu/drm/bridge/ti-sn65dsi83.c
+@@ -159,6 +159,7 @@ struct sn65dsi83 {
+ 	struct regulator		*vcc;
+ 	bool				lvds_dual_link;
+ 	bool				lvds_dual_link_even_odd_swap;
++	bool				lvds_pixel_double;
+ 	int				lvds_vod_swing_conf[2];
+ 	int				lvds_term_conf[2];
+ 	int				irq;
+@@ -700,15 +701,62 @@ sn65dsi83_mode_valid(struct drm_bridge *bridge,
+ 		     const struct drm_display_info *info,
+ 		     const struct drm_display_mode *mode)
+ {
++	struct sn65dsi83 *ctx = bridge_to_sn65dsi83(bridge);
++
+ 	/* LVDS output clock range 25..154 MHz */
+ 	if (mode->clock < 25000)
+ 		return MODE_CLOCK_LOW;
+ 	if (mode->clock > 154000)
+ 		return MODE_CLOCK_HIGH;
+ 
++	/*
++	 * Pixel doubling sends twice the pixels over DSI: keep the DSI clock
++	 * (pixel clock * 2 * bpp / lanes / 2) within the 500 MHz limit.
++	 */
++	if (ctx->lvds_pixel_double &&
++	    (u64)mode->clock * 2 * mipi_dsi_pixel_format_to_bpp(ctx->dsi->format) /
++	    ctx->dsi->lanes / 2 > 500000)
++		return MODE_CLOCK_HIGH;
++
+ 	return MODE_OK;
+ }
+ 
++/*
++ * Pixel doubling: the panel is wired to one LVDS channel only, the bridge
++ * runs in dual-link mode and every pixel is sent twice, so each channel
++ * carries the whole image. The mode seen by userspace is the panel mode;
++ * the mode sent over DSI (adjusted_mode) is twice as wide, at twice the
++ * pixel clock. The display controller must stretch its planes to fill it.
++ */
++static int sn65dsi83_atomic_check(struct drm_bridge *bridge,
++				  struct drm_bridge_state *bridge_state,
++				  struct drm_crtc_state *crtc_state,
++				  struct drm_connector_state *conn_state)
++{
++	struct sn65dsi83 *ctx = bridge_to_sn65dsi83(bridge);
++	struct drm_display_mode *adj = &crtc_state->adjusted_mode;
++	const struct drm_display_mode *mode = &crtc_state->mode;
++
++	if (!ctx->lvds_pixel_double)
++		return 0;
++
++	/* Start from the user mode, so that repeated checks do not compound */
++	adj->clock = mode->clock * 2;
++	adj->hdisplay = mode->hdisplay * 2;
++	adj->hsync_start = mode->hsync_start * 2;
++	adj->hsync_end = mode->hsync_end * 2;
++	adj->htotal = mode->htotal * 2;
++	adj->crtc_clock = adj->clock;
++	adj->crtc_hdisplay = adj->hdisplay;
++	adj->crtc_hblank_start = adj->hdisplay;
++	adj->crtc_hsync_start = adj->hsync_start;
++	adj->crtc_hsync_end = adj->hsync_end;
++	adj->crtc_hblank_end = adj->htotal;
++	adj->crtc_htotal = adj->htotal;
++
++	return 0;
++}
++
+ #define MAX_INPUT_SEL_FORMATS	1
+ 
+ static u32 *
+@@ -742,6 +790,7 @@ static const struct drm_bridge_funcs sn65dsi83_funcs = {
+ 	.atomic_pre_enable	= sn65dsi83_atomic_pre_enable,
+ 	.atomic_disable		= sn65dsi83_atomic_disable,
+ 	.mode_valid		= sn65dsi83_mode_valid,
++	.atomic_check		= sn65dsi83_atomic_check,
+ 
+ 	.atomic_duplicate_state = drm_atomic_helper_bridge_duplicate_state,
+ 	.atomic_destroy_state = drm_atomic_helper_bridge_destroy_state,
+@@ -870,6 +919,13 @@ static int sn65dsi83_parse_dt(struct sn65dsi83 *ctx, enum sn65dsi83_model model)
+ 		}
+ 	}
+ 
++	if (of_property_read_bool(dev->of_node, "engicam,lvds-pixel-double")) {
++		if (ctx->lvds_dual_link)
++			ctx->lvds_pixel_double = true;
++		else
++			dev_warn(dev, "pixel doubling needs a dual-link LVDS panel, ignored\n");
++	}
++
+ 	panel_bridge = devm_drm_of_get_bridge(dev, dev->of_node, 2, 0);
+ 	if (IS_ERR(panel_bridge))
+ 		return dev_err_probe(dev, PTR_ERR(panel_bridge), "Failed to get panel bridge\n");
+-- 
+2.43.0
+
